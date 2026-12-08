@@ -1,0 +1,211 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidClaudeAccount(data, userId, accountId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'label', 'email', 'planTier', 'modelPreference',
+          'status', 'priority', 'messageQuota', 'messagesUsed',
+          'tokenQuota', 'tokensUsed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'label', 'email', 'planTier', 'modelPreference',
+          'authSource', 'vaultAccountId', 'organizationName', 'verifiedAt',
+          'status', 'priority', 'messageQuota', 'messagesUsed',
+          'tokenQuota', 'tokensUsed', 'cooldownResetAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == accountId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.planTier in ['Free', 'Pro', 'Max 5x', 'Max 20x', 'Team']
+        && data.modelPreference is string && data.modelPreference.size() >= 1 && data.modelPreference.size() <= 80
+        && (!('authSource' in data) || data.authSource in ['oauth', 'server_secret', 'simulator'])
+        && (!('vaultAccountId' in data) || (data.vaultAccountId is string && data.vaultAccountId.size() <= 128))
+        && (!('organizationName' in data) || (data.organizationName is string && data.organizationName.size() <= 120))
+        && (!('verifiedAt' in data) || (data.verifiedAt is string && data.verifiedAt.size() <= 64))
+        && data.status in ['active', 'standby', 'exhausted', 'paused']
+        && data.priority is int && data.priority >= 1 && data.priority <= 100
+        && data.messageQuota is int && data.messageQuota >= 1 && data.messageQuota <= 10000
+        && data.messagesUsed is int && data.messagesUsed >= 0 && data.messagesUsed <= 10000
+        && data.tokenQuota is int && data.tokenQuota >= 100 && data.tokenQuota <= 10000000
+        && data.tokensUsed is int && data.tokensUsed >= 0 && data.tokensUsed <= 10000000
+        && (!('cooldownResetAt' in data) || (data.cooldownResetAt is int && data.cooldownResetAt >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatSession(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'activeAccountId',
+          'handoffCount', 'messageCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'activeAccountId',
+          'handoffCount', 'messageCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == sessionId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.activeAccountId is string && data.activeAccountId.size() >= 1 && data.activeAccountId.size() <= 128
+        && data.handoffCount is int && data.handoffCount >= 0 && data.handoffCount <= 10000
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId, sessionId, messageId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'sessionId', 'role', 'content',
+          'accountId', 'accountLabel', 'tokenCount', 'sequence', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'sessionId', 'role', 'content',
+          'accountId', 'accountLabel', 'handoffFromLabel', 'tokenCount', 'sequence', 'createdAt'
+        ])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.sessionId is string && data.sessionId == sessionId && isValidId(data.sessionId)
+        && data.role in ['user', 'assistant', 'handoff']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 32000
+        && data.accountId is string && data.accountId.size() >= 1 && data.accountId.size() <= 128
+        && data.accountLabel is string && data.accountLabel.size() >= 1 && data.accountLabel.size() <= 80
+        && (!('handoffFromLabel' in data) || (data.handoffFromLabel is string && data.handoffFromLabel.size() <= 80))
+        && data.tokenCount is int && data.tokenCount >= 0 && data.tokenCount <= 1000000
+        && data.sequence is int && data.sequence >= 0 && data.sequence <= 100000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHandoffEvent(data, userId, eventId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'sessionId', 'sessionTitle',
+          'fromAccountLabel', 'toAccountLabel', 'trigger',
+          'preservedTokens', 'switchLatencyMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'sessionId', 'sessionTitle',
+          'fromAccountLabel', 'toAccountLabel', 'trigger',
+          'preservedTokens', 'switchLatencyMs', 'createdAt'
+        ])
+        && data.id is string && data.id == eventId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128
+        && data.sessionTitle is string && data.sessionTitle.size() >= 1 && data.sessionTitle.size() <= 160
+        && data.fromAccountLabel is string && data.fromAccountLabel.size() >= 1 && data.fromAccountLabel.size() <= 80
+        && data.toAccountLabel is string && data.toAccountLabel.size() >= 1 && data.toAccountLabel.size() <= 80
+        && data.trigger in ['mid_stream_quota', 'turn_quota', 'manual_switch', 'rate_limit']
+        && data.preservedTokens is int && data.preservedTokens >= 0 && data.preservedTokens <= 10000000
+        && data.switchLatencyMs is int && data.switchLatencyMs >= 0 && data.switchLatencyMs <= 60000
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId}/claudeAccounts/{accountId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(accountId);
+      allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(accountId)
+        && isValidClaudeAccount(incoming(), userId, accountId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(accountId)
+        && isValidClaudeAccount(incoming(), userId, accountId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'messagesUsed', 'tokensUsed', 'cooldownResetAt', 'verifiedAt', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'messagesUsed', 'tokensUsed', 'cooldownResetAt', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'planTier', 'modelPreference', 'messageQuota', 'tokenQuota', 'updatedAt'])
+        );
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(accountId);
+    }
+
+    match /users/{userId}/chatSessions/{sessionId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(sessionId);
+      allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(sessionId)
+        && isValidChatSession(incoming(), userId, sessionId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(sessionId)
+        && isValidChatSession(incoming(), userId, sessionId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'activeAccountId', 'handoffCount', 'messageCount', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(sessionId);
+
+      match /messages/{messageId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(sessionId) && isValidId(messageId);
+        allow list: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(sessionId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), userId, sessionId, messageId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/chatSessions/$(sessionId))
+          && get(/databases/$(database)/documents/users/$(userId)/chatSessions/$(sessionId)).data.ownerId == userId;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), userId, sessionId, messageId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().sessionId == existing().sessionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['content', 'accountId', 'accountLabel', 'handoffFromLabel', 'tokenCount']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(sessionId) && isValidId(messageId);
+      }
+    }
+
+    match /users/{userId}/handoffEvents/{eventId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(eventId);
+      allow list: if isVerifiedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidId(eventId)
+        && isValidHandoffEvent(incoming(), userId, eventId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(eventId);
+    }
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "entities": {
+    "ClaudeAccount": {
+      "title": "ClaudeAccount",
+      "description": "A connected Claude account slot in the user's rotation pool.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "planTier": { "type": "string", "enum": ["Free", "Pro", "Max 5x", "Max 20x", "Team"] },
+        "modelPreference": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authSource": { "type": "string", "enum": ["oauth", "server_secret", "simulator"] },
+        "vaultAccountId": { "type": "string", "maxLength": 128 },
+        "organizationName": { "type": "string", "maxLength": 120 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "standby", "exhausted", "paused"] },
+        "priority": { "type": "integer" },
+        "messageQuota": { "type": "integer" },
+        "messagesUsed": { "type": "integer" },
+        "tokenQuota": { "type": "integer" },
+        "tokensUsed": { "type": "integer" },
+        "cooldownResetAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "label",
+        "email",
+        "planTier",
+        "modelPreference",
+        "status",
+        "priority",
+        "messageQuota",
+        "messagesUsed",
+        "tokenQuota",
+        "tokensUsed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatSession": {
+      "title": "ChatSession",
+      "description": "A persistent chat conversation spanning one or more Claude accounts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "activeAccountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "handoffCount": { "type": "integer" },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "activeAccountId",
+        "handoffCount",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "An individual message or handoff marker inside a chat session.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant", "handoff"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 32000 },
+        "accountId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accountLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "handoffFromLabel": { "type": "string", "maxLength": 80 },
+        "tokenCount": { "type": "integer" },
+        "sequence": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "sessionId",
+        "role",
+        "content",
+        "accountId",
+        "accountLabel",
+        "tokenCount",
+        "sequence",
+        "createdAt"
+      ]
+    },
+    "HandoffEvent": {
+      "title": "HandoffEvent",
+      "description": "Audit log entry recording an automatic or manual account switch.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fromAccountLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "toAccountLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "trigger": { "type": "string", "enum": ["mid_stream_quota", "turn_quota", "manual_switch", "rate_limit"] },
+        "preservedTokens": { "type": "integer" },
+        "switchLatencyMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "sessionId",
+        "sessionTitle",
+        "fromAccountLabel",
+        "toAccountLabel",
+        "trigger",
+        "preservedTokens",
+        "switchLatencyMs",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/claudeAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/ClaudeAccount" },
+      "description": "Private collection of Claude accounts belonging to a single signed-in user."
+    },
+    "/users/{userId}/chatSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ChatSession" },
+      "description": "Chat sessions owned by the user."
+    },
+    "/users/{userId}/chatSessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Ordered messages and handoff markers within a user's chat session."
+    },
+    "/users/{userId}/handoffEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/HandoffEvent" },
+      "description": "Audit log of account failover handoff events for the user."
+    }
+  }
+}

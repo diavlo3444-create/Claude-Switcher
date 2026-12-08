@@ -1,0 +1,6 @@
+{
+  "name": "Relay",
+  "description": "Multi-account Claude session continuity workspace with automatic quota failover and seamless mid-stream handoff.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
