@@ -89,7 +89,7 @@ export function Sidebar({
         <section className="p-4 border-b border-slate-200" aria-label="Account rotation order">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-xs font-semibold text-slate-500 tracking-wide">
-              Rotation Pool
+              Account Pool
             </h2>
             <button
               type="button"
@@ -141,17 +141,13 @@ export function Sidebar({
                       </button>
                     ) : (
                       <span className="text-xs text-slate-500 whitespace-nowrap shrink-0 capitalize">
-                        {acc.status}
+                        {acc.status === 'exhausted' ? 'Usage Limit' : acc.status}
                       </span>
                     )}
                   </div>
                   <div className="mt-1 flex items-center justify-between text-xs text-slate-500 pl-5">
                     <span className="truncate">
-                      {acc.authSource === 'oauth'
-                        ? 'OAuth'
-                        : acc.authSource === 'server_secret'
-                          ? 'Secret'
-                          : 'Simulator'}{' '}
+                      {acc.authSource === 'oauth' ? 'OAuth' : 'Simulator'}{' '}
                       · {acc.planTier}
                     </span>
                     <span className="font-mono tabular-nums shrink-0">

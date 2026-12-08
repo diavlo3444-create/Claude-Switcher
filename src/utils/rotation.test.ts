@@ -32,7 +32,13 @@ function makeAccount(overrides: Partial<ClaudeAccount>): ClaudeAccount {
   };
 }
 
-test('selectNextAccount rotates past exhausted and paused accounts by priority', () => {
+test('DEFAULT_FAILOVER_POLICY enforces manual confirmation and disables automatic switching', () => {
+  assert.equal(DEFAULT_FAILOVER_POLICY.autoSwitchOnExhaustion, false);
+  assert.equal(DEFAULT_FAILOVER_POLICY.confirmBeforeSwitch, true);
+  assert.equal(DEFAULT_FAILOVER_POLICY.midStreamCheckpoint, true);
+});
+
+test('selectNextAccount finds available standby accounts for manual picker suggestions', () => {
   const accounts: ClaudeAccount[] = [
     makeAccount({ id: 'acc-1', label: 'Work Pro', priority: 1, status: 'exhausted', messagesUsed: 45 }),
     makeAccount({ id: 'acc-2', label: 'Paused Team', priority: 2, status: 'paused', messagesUsed: 0 }),
@@ -43,30 +49,30 @@ test('selectNextAccount rotates past exhausted and paused accounts by priority',
   assert.equal(next?.id, 'acc-3');
 });
 
-test('resolveAccountForTurn automatically switches when active account hits quota', () => {
+test('resolveAccountForTurn never automatically switches when active account reaches limit', () => {
   const accounts: ClaudeAccount[] = [
     makeAccount({ id: 'acc-1', label: 'Work Pro', priority: 1, status: 'active', messagesUsed: 45 }),
     makeAccount({ id: 'acc-2', label: 'Personal Max', priority: 2, status: 'standby', messagesUsed: 5 }),
   ];
 
   const resolution = resolveAccountForTurn(accounts, 'acc-1', DEFAULT_FAILOVER_POLICY, 1000);
-  assert.equal(resolution.selectedAccount?.id, 'acc-2');
+  assert.equal(resolution.selectedAccount, null);
   assert.equal(resolution.switchedFrom?.id, 'acc-1');
-  assert.equal(resolution.trigger, 'turn_quota');
+  assert.equal(resolution.requiresManualSwitch, true);
 });
 
-test('resolveAccountForTurn respects preemptive threshold percentage', () => {
+test('resolveAccountForTurn allows turns on selected active account when within quota', () => {
   const accounts: ClaudeAccount[] = [
-    makeAccount({ id: 'acc-1', priority: 1, status: 'active', messageQuota: 10, messagesUsed: 9 }),
+    makeAccount({ id: 'acc-1', priority: 1, status: 'active', messageQuota: 10, messagesUsed: 3 }),
     makeAccount({ id: 'acc-2', priority: 2, status: 'standby', messageQuota: 10, messagesUsed: 1 }),
   ];
 
-  const policy = { ...DEFAULT_FAILOVER_POLICY, preemptiveThresholdPct: 90 };
-  const resolution = resolveAccountForTurn(accounts, 'acc-1', policy, 1000);
-  assert.equal(resolution.selectedAccount?.id, 'acc-2');
+  const resolution = resolveAccountForTurn(accounts, 'acc-1', DEFAULT_FAILOVER_POLICY, 1000);
+  assert.equal(resolution.selectedAccount?.id, 'acc-1');
+  assert.equal(resolution.requiresManualSwitch, false);
 });
 
-test('applyUsageToAccount marks account exhausted with 5h cooldown on limit', () => {
+test('applyUsageToAccount marks account exhausted with cooldown on limit', () => {
   const acc = makeAccount({ messageQuota: 5, messagesUsed: 4, tokenQuota: 1000, tokensUsed: 200 });
   const now = 1_700_000_000_000;
   const updated = applyUsageToAccount(acc, 1, 300, now);
@@ -96,7 +102,7 @@ test('recoverExpiredAccounts restores exhausted accounts after cooldown window e
   assert.equal(isAccountAvailable(recovered[0], DEFAULT_FAILOVER_POLICY, now), true);
 });
 
-test('promoteActiveAccount transitions active and exhausted statuses atomically', () => {
+test('promoteActiveAccount transitions active and exhausted statuses atomically on manual switch', () => {
   const accounts: ClaudeAccount[] = [
     makeAccount({ id: 'acc-1', status: 'active' }),
     makeAccount({ id: 'acc-2', status: 'standby' }),

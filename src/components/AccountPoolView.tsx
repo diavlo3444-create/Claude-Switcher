@@ -66,7 +66,7 @@ export function AccountPoolView({
     if (acc.status === 'exhausted') {
       return {
         icon: <AlertCircle className="w-4 h-4 text-red-600 shrink-0" aria-hidden="true" />,
-        label: `Rate-Limited · ${formatTimeRemaining(acc.cooldownResetAt)}`,
+        label: `Usage Limit · ${formatTimeRemaining(acc.cooldownResetAt)}`,
         tone: 'text-red-700',
       };
     }
@@ -86,7 +86,6 @@ export function AccountPoolView({
 
   const authLabel = (acc: ClaudeAccount) => {
     if (acc.authSource === 'oauth') return 'Claude OAuth';
-    if (acc.authSource === 'server_secret') return 'Server Secret';
     return 'Simulator Slot';
   };
 
@@ -105,10 +104,10 @@ export function AccountPoolView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Account Pool &amp; Failover Order
+            Account Pool &amp; Manual Switching
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Relay routes active chats through your connected Claude accounts in priority order and pauses for confirmation when a 429 limit occurs.
+            Manage your connected Claude accounts. When an account reaches a usage limit, Relay pauses cleanly and lets you manually choose another authenticated account with conversation context preserved.
           </p>
         </div>
         <div className="flex items-center gap-6 text-sm shrink-0">
@@ -134,7 +133,7 @@ export function AccountPoolView({
             No Claude accounts connected
           </h2>
           <p className="text-sm text-slate-600 max-w-md mx-auto">
-            Sign in with Claude Platform OAuth or connect server-configured Anthropic Secrets to start rotating across real accounts.
+            Sign in with Claude OAuth or add a Continuity Simulator slot to manage multiple accounts in one workspace.
           </p>
           <button
             type="button"
@@ -164,7 +163,7 @@ export function AccountPoolView({
                   const { msgsRemaining, tokensRemaining, msgPct } = formatQuotaSummary(acc);
                   const meta = statusMeta(acc);
                   const isActive = acc.status === 'active';
-                  const canVerify = acc.authSource === 'oauth' || acc.authSource === 'server_secret';
+                  const canVerify = acc.authSource === 'oauth';
                   const feedback = verifyFeedback[acc.id];
 
                   return (
@@ -284,11 +283,11 @@ export function AccountPoolView({
                             <button
                               type="button"
                               onClick={() => onResetQuota(acc.id)}
-                              aria-label={`Refill quota window for ${acc.label}`}
+                              aria-label={`Clear usage limit status for ${acc.label}`}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
                             >
                               <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                              <span>Refill</span>
+                              <span>Reset Status</span>
                             </button>
                           ) : (
                             <>
@@ -296,10 +295,10 @@ export function AccountPoolView({
                                 <button
                                   type="button"
                                   onClick={() => onExhaustNow(acc.id)}
-                                  aria-label={`Finish quota for ${acc.label} and switch`}
+                                  aria-label={`Mark usage limit reached on ${acc.label}`}
                                   className="px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 rounded-md transition-colors"
                                 >
-                                  Finish Quota
+                                  Mark Limit
                                 </button>
                               )}
                               <button
@@ -341,9 +340,9 @@ export function AccountPoolView({
 
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">Failover Policy</h2>
+          <h2 className="text-base font-semibold text-slate-900">Context &amp; Limit Controls</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Configure confirmation and rotation behavior when a Claude account reaches a 429 rate limit or window cap.
+            Relay never switches accounts automatically. When a usage limit occurs, it pauses cleanly so you can decide whether to switch.
           </p>
         </div>
 
@@ -351,48 +350,10 @@ export function AccountPoolView({
           <label className="flex items-start justify-between gap-4 p-3.5 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50/70">
             <div>
               <div className="text-sm font-medium text-slate-900">
-                Confirm before switching on 429 / cap
+                Preserve partial response on usage limit
               </div>
               <div className="text-xs text-slate-500 mt-0.5">
-                Pause in-flight replies and ask for your confirmation before routing to a standby account.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={policy.confirmBeforeSwitch}
-              onChange={(e) =>
-                onUpdatePolicy({ ...policy, confirmBeforeSwitch: e.target.checked })
-              }
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-            />
-          </label>
-
-          <label className="flex items-start justify-between gap-4 p-3.5 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50/70">
-            <div>
-              <div className="text-sm font-medium text-slate-900">
-                Auto-switch on quota completion
-              </div>
-              <div className="text-xs text-slate-500 mt-0.5">
-                Promote the next standby account between turns once the active window hits 0 remaining.
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={policy.autoSwitchOnExhaustion}
-              onChange={(e) =>
-                onUpdatePolicy({ ...policy, autoSwitchOnExhaustion: e.target.checked })
-              }
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
-            />
-          </label>
-
-          <label className="flex items-start justify-between gap-4 p-3.5 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50/70">
-            <div>
-              <div className="text-sm font-medium text-slate-900">
-                Mid-stream checkpoint continuation
-              </div>
-              <div className="text-xs text-slate-500 mt-0.5">
-                Preserve partial responses so switching accounts continues seamlessly without repeating text.
+                Keep any generated output and conversation context ready if you manually switch accounts mid-reply.
               </div>
             </div>
             <input
@@ -405,34 +366,24 @@ export function AccountPoolView({
             />
           </label>
 
-          <div className="flex items-center justify-between gap-4 p-3.5 rounded-lg border border-slate-200">
+          <label className="flex items-start justify-between gap-4 p-3.5 rounded-lg border border-slate-200 cursor-pointer hover:bg-slate-50/70">
             <div>
-              <label
-                htmlFor="preemptive-threshold-select"
-                className="block text-sm font-medium text-slate-900"
-              >
-                Rotation threshold
-              </label>
+              <div className="text-sm font-medium text-slate-900">
+                Clear limit badge after cooldown window
+              </div>
               <div className="text-xs text-slate-500 mt-0.5">
-                Switch at 100% exhaustion or rotate pre-emptively before hitting the ceiling.
+                Automatically clear the local usage-limit badge once Claude&apos;s retry window expires.
               </div>
             </div>
-            <select
-              id="preemptive-threshold-select"
-              value={policy.preemptiveThresholdPct}
+            <input
+              type="checkbox"
+              checked={policy.autoRecoverCooldown}
               onChange={(e) =>
-                onUpdatePolicy({
-                  ...policy,
-                  preemptiveThresholdPct: Number(e.target.value),
-                })
+                onUpdatePolicy({ ...policy, autoRecoverCooldown: e.target.checked })
               }
-              className="px-3 py-1.5 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              <option value={100}>100% (On finish)</option>
-              <option value={95}>95% (Pre-emptive)</option>
-              <option value={90}>90% (Early buffer)</option>
-            </select>
-          </div>
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+            />
+          </label>
         </div>
       </section>
     </div>

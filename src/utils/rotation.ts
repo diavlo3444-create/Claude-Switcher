@@ -6,7 +6,7 @@ import type {
 } from '../types/relay';
 
 export const DEFAULT_FAILOVER_POLICY: FailoverPolicy = {
-  autoSwitchOnExhaustion: true,
+  autoSwitchOnExhaustion: false,
   midStreamCheckpoint: true,
   confirmBeforeSwitch: true,
   preemptiveThresholdPct: 100,
@@ -111,6 +111,7 @@ export interface TurnResolution {
   selectedAccount: ClaudeAccount | null;
   switchedFrom: ClaudeAccount | null;
   trigger: HandoffTrigger | null;
+  requiresManualSwitch: boolean;
 }
 
 export function resolveAccountForTurn(
@@ -130,22 +131,16 @@ export function resolveAccountForTurn(
       selectedAccount: current,
       switchedFrom: null,
       trigger: null,
+      requiresManualSwitch: false,
     };
   }
 
-  if (!policy.autoSwitchOnExhaustion) {
-    return {
-      selectedAccount: null,
-      switchedFrom: current,
-      trigger: null,
-    };
-  }
-
-  const next = selectNextAccount(recovered, current?.id ?? null, policy, now);
+  // Never auto-rotate across accounts; require explicit manual selection when active account hits a limit
   return {
-    selectedAccount: next,
+    selectedAccount: null,
     switchedFrom: current,
-    trigger: next && current ? 'turn_quota' : null,
+    trigger: null,
+    requiresManualSwitch: true,
   };
 }
 
@@ -243,7 +238,9 @@ export function formatQuotaSummary(account: ClaudeAccount) {
 
 export function formatTimeRemaining(resetAtMs?: number, now: number = Date.now()): string {
   if (!resetAtMs || resetAtMs <= now) return 'Ready now';
-  const diffMin = Math.ceil((resetAtMs - now) / 60000);
+  const diffSec = Math.ceil((resetAtMs - now) / 1000);
+  if (diffSec < 60) return `${diffSec}s`;
+  const diffMin = Math.ceil(diffSec / 60);
   const hours = Math.floor(diffMin / 60);
   const mins = diffMin % 60;
   if (hours > 0) return `${hours}h ${mins}m`;

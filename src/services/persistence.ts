@@ -39,12 +39,20 @@ export function loadLocalWorkspace(): WorkspaceState {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<WorkspaceState>;
       if (Array.isArray(parsed.accounts) && Array.isArray(parsed.sessions)) {
+        const sanitizedAccounts = parsed.accounts.filter(
+          (acc) => acc && acc.authSource !== 'server_secret',
+        );
         return {
-          accounts: parsed.accounts,
+          accounts: sanitizedAccounts,
           sessions: parsed.sessions,
           messagesBySession: parsed.messagesBySession ?? {},
           handoffs: Array.isArray(parsed.handoffs) ? parsed.handoffs : [],
-          policy: { ...DEFAULT_FAILOVER_POLICY, ...(parsed.policy ?? {}) },
+          policy: {
+            ...DEFAULT_FAILOVER_POLICY,
+            ...(parsed.policy ?? {}),
+            autoSwitchOnExhaustion: false,
+            confirmBeforeSwitch: true,
+          },
           activeSessionId: parsed.activeSessionId || parsed.sessions[0]?.id || '',
         };
       }

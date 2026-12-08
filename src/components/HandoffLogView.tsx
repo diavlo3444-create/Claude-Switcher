@@ -39,7 +39,7 @@ export function HandoffLogView({ handoffs, onClearLog }: HandoffLogViewProps) {
             Session Handoff Log
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Audit trail of every automatic and manual account switch across your active conversations.
+            Audit trail of every manual account switch and usage-limit continuation across your conversations.
           </p>
         </div>
 
@@ -64,8 +64,7 @@ export function HandoffLogView({ handoffs, onClearLog }: HandoffLogViewProps) {
           {(
             [
               { id: 'all', label: 'All' },
-              { id: 'mid_stream_quota', label: 'Mid-Stream' },
-              { id: 'turn_quota', label: 'Turn Quota' },
+              { id: 'rate_limit', label: 'Rate Limit' },
               { id: 'manual_switch', label: 'Manual' },
             ] as const
           ).map((tab) => (

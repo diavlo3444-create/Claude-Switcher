@@ -26,7 +26,6 @@ import {
   reorderAccountPriority,
   resolveAccountForTurn,
   sanitizeId,
-  selectNextAccount,
 } from './utils/rotation';
 import {
   createCloudHandoff,
@@ -56,7 +55,15 @@ function RelayAppContent() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [simulateMidStream, setSimulateMidStream] = useState(false);
-  const [engineMode, setEngineMode] = useState<'claude' | 'simulator'>('claude');
+  const [engineMode, setEngineMode] = useState<'claude' | 'simulator'>(() => {
+    try {
+      const saved = localStorage.getItem('relay_engine_mode_v1');
+      if (saved === 'simulator' || saved === 'claude') return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'claude';
+  });
 
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
@@ -64,105 +71,83 @@ function RelayAppContent() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
   const [streamingAccountLabel, setStreamingAccountLabel] = useState('');
-  const [streamingHandoffBanner, setStreamingHandoffBanner] = useState<string | null>(null);
   const [pendingHandoff, setPendingHandoff] = useState<PendingHandoffPrompt | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [chatErrorNeedsAuth, setChatErrorNeedsAuth] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
 
-  // Persist workspace metadata locally (never stores tokens or secrets)
+  // Persist workspace metadata and engine mode locally (never stores tokens or secrets)
   useEffect(() => {
     saveLocalWorkspace(workspace);
   }, [workspace]);
 
-  // Hydrate server-vault OAuth accounts & server-configured secret accounts on boot
   useEffect(() => {
-    Promise.all([
-      fetch('/api/claude/accounts')
-        .then((res) => res.json())
-        .catch(() => ({ accounts: [] })),
-      fetch('/api/configured-accounts')
-        .then((res) => res.json())
-        .catch(() => ({ accounts: [] })),
-    ]).then(([vaultRes, secretRes]) => {
-      const vaultAccounts = Array.isArray(vaultRes?.accounts)
-        ? (vaultRes.accounts as Array<{
-            vaultAccountId: string;
-            label: string;
-            email: string;
-            planTier: PlanTier;
-            modelPreference: string;
-            organizationName?: string;
-            verifiedAt?: string;
-          }>)
-        : [];
-      const secretAccounts = Array.isArray(secretRes?.accounts)
-        ? (secretRes.accounts as Array<{ email: string; label: string }>)
-        : [];
+    try {
+      localStorage.setItem('relay_engine_mode_v1', engineMode);
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [engineMode]);
 
-      if (vaultAccounts.length === 0 && secretAccounts.length === 0) return;
+  // Hydrate server-vault OAuth accounts from encrypted HttpOnly cookie/KV session on boot
+  useEffect(() => {
+    fetch('/api/claude/accounts')
+      .then((res) => res.json())
+      .catch(() => ({ accounts: [] }))
+      .then((vaultRes) => {
+        const vaultAccounts = Array.isArray(vaultRes?.accounts)
+          ? (vaultRes.accounts as Array<{
+              vaultAccountId: string;
+              label: string;
+              email: string;
+              planTier: PlanTier;
+              modelPreference: string;
+              organizationName?: string;
+              verifiedAt?: string;
+            }>)
+          : [];
 
-      const nowIso = new Date().toISOString();
-      setWorkspace((prev) => {
-        const existingVaultIds = new Set(
-          prev.accounts.map((a) => a.vaultAccountId).filter(Boolean),
-        );
-        const existingEmails = new Set(prev.accounts.map((a) => a.email.toLowerCase()));
-        const additions: ClaudeAccount[] = [];
+        if (vaultAccounts.length === 0) return;
 
-        vaultAccounts.forEach((item) => {
-          if (!existingVaultIds.has(item.vaultAccountId)) {
-            additions.push({
-              id: makeId('acc_oauth'),
-              label: item.label,
-              email: item.email,
-              planTier: item.planTier || 'Pro',
-              modelPreference: item.modelPreference || 'Claude Sonnet 4.5',
-              authSource: 'oauth',
-              vaultAccountId: item.vaultAccountId,
-              organizationName: item.organizationName,
-              verifiedAt: item.verifiedAt,
-              status: prev.accounts.length === 0 && additions.length === 0 ? 'active' : 'standby',
-              priority: prev.accounts.length + additions.length + 1,
-              messageQuota: 45,
-              messagesUsed: 0,
-              tokenQuota: 180000,
-              tokensUsed: 0,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            });
-          }
+        const nowIso = new Date().toISOString();
+        setWorkspace((prev) => {
+          const existingVaultIds = new Set(
+            prev.accounts.map((a) => a.vaultAccountId).filter(Boolean),
+          );
+          const additions: ClaudeAccount[] = [];
+
+          vaultAccounts.forEach((item) => {
+            if (!existingVaultIds.has(item.vaultAccountId)) {
+              additions.push({
+                id: makeId('acc_oauth'),
+                label: item.label,
+                email: item.email,
+                planTier: item.planTier || 'Pro',
+                modelPreference: item.modelPreference || 'Claude Sonnet 4.5',
+                authSource: 'oauth',
+                vaultAccountId: item.vaultAccountId,
+                organizationName: item.organizationName,
+                verifiedAt: item.verifiedAt,
+                status: prev.accounts.length === 0 && additions.length === 0 ? 'active' : 'standby',
+                priority: prev.accounts.length + additions.length + 1,
+                messageQuota: 45,
+                messagesUsed: 0,
+                tokenQuota: 180000,
+                tokensUsed: 0,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              });
+            }
+          });
+
+          if (additions.length === 0) return prev;
+          return {
+            ...prev,
+            accounts: [...prev.accounts, ...additions],
+          };
         });
-
-        secretAccounts.forEach((item) => {
-          if (!existingEmails.has(item.email.toLowerCase())) {
-            additions.push({
-              id: makeId('acc_srv'),
-              label: item.label,
-              email: item.email,
-              planTier: 'Pro',
-              modelPreference: 'Claude Sonnet 4.5',
-              authSource: 'server_secret',
-              status: prev.accounts.length === 0 && additions.length === 0 ? 'active' : 'standby',
-              priority: prev.accounts.length + additions.length + 1,
-              messageQuota: 45,
-              messagesUsed: 0,
-              tokenQuota: 180000,
-              tokensUsed: 0,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            });
-          }
-        });
-
-        if (additions.length === 0) return prev;
-        return {
-          ...prev,
-          accounts: [...prev.accounts, ...additions],
-        };
       });
-    });
   }, []);
 
   // Periodic cooldown recovery check every 30s
@@ -221,12 +206,8 @@ function RelayAppContent() {
     ? workspace.messagesBySession[activeSession.id] ?? []
     : [];
 
-  const explicitActiveAccount =
+  const activeAccount =
     workspace.accounts.find((a) => a.status === 'active') ?? null;
-
-  const activeAccount = pendingHandoff
-    ? explicitActiveAccount
-    : explicitActiveAccount ?? selectNextAccount(workspace.accounts, null, workspace.policy);
 
   const standbyAccounts = [...workspace.accounts]
     .filter((a) => {
@@ -278,7 +259,7 @@ function RelayAppContent() {
       updatedAt: nowIso,
     };
 
-    if (newAccount.authSource === 'oauth' || newAccount.authSource === 'server_secret') {
+    if (newAccount.authSource === 'oauth') {
       setEngineMode('claude');
     }
 
@@ -502,59 +483,19 @@ function RelayAppContent() {
     const target = workspace.accounts.find((a) => a.id === accountId);
     if (!target) return;
     const now = Date.now();
-    const nextCandidate = selectNextAccount(
-      workspace.accounts,
-      accountId,
-      workspace.policy,
-      now,
-    );
 
     setWorkspace((prev) => {
-      const nextAccounts = nextCandidate
-        ? promoteActiveAccount(prev.accounts, nextCandidate.id, accountId, now)
-        : prev.accounts.map((a) =>
-            a.id === accountId
-              ? {
-                  ...a,
-                  status: 'exhausted' as const,
-                  messagesUsed: a.messageQuota,
-                  cooldownResetAt: now + 5 * 60 * 60 * 1000,
-                  updatedAt: new Date(now).toISOString(),
-                }
-              : a,
-          );
-
-      let nextHandoffs = prev.handoffs;
-      const nextMessagesBySession = { ...prev.messagesBySession };
-      let nextSessions = prev.sessions;
-
-      if (nextCandidate && activeSession) {
-        const msgs = nextMessagesBySession[activeSession.id] ?? [];
-        const tokens = msgs.reduce((s, m) => s + m.tokenCount, 0);
-        const { evt, dividerMsg } = recordHandoff(
-          activeSession.id,
-          activeSession.title,
-          target,
-          nextCandidate,
-          'turn_quota',
-          tokens,
-          98,
-          msgs.length + 1,
-        );
-        nextHandoffs = [evt, ...nextHandoffs];
-        nextMessagesBySession[activeSession.id] = [...msgs, dividerMsg];
-        nextSessions = prev.sessions.map((s) =>
-          s.id === activeSession.id
-            ? {
-                ...s,
-                activeAccountId: nextCandidate.id,
-                handoffCount: s.handoffCount + 1,
-                messageCount: s.messageCount + 1,
-                updatedAt: new Date(now).toISOString(),
-              }
-            : s,
-        );
-      }
+      const nextAccounts = prev.accounts.map((a) =>
+        a.id === accountId
+          ? {
+              ...a,
+              status: 'exhausted' as const,
+              messagesUsed: a.messageQuota,
+              cooldownResetAt: now + 5 * 60 * 60 * 1000,
+              updatedAt: new Date(now).toISOString(),
+            }
+          : a,
+      );
 
       if (cloudUser) {
         for (const a of nextAccounts) {
@@ -565,9 +506,6 @@ function RelayAppContent() {
       return {
         ...prev,
         accounts: nextAccounts,
-        handoffs: nextHandoffs,
-        messagesBySession: nextMessagesBySession,
-        sessions: nextSessions,
       };
     });
   };
@@ -577,20 +515,20 @@ function RelayAppContent() {
     setWorkspace((prev) => {
       const target = prev.accounts.find((a) => a.id === accountId);
       if (!target) return prev;
+      const hasAnotherActive = prev.accounts.some(
+        (a) => a.id !== accountId && a.status === 'active',
+      );
       const nextStatus: ClaudeAccount['status'] =
-        target.status === 'paused' ? 'standby' : 'paused';
-      let nextAccounts = prev.accounts.map((a) =>
+        target.status === 'paused'
+          ? hasAnotherActive
+            ? 'standby'
+            : 'active'
+          : 'paused';
+      const nextAccounts = prev.accounts.map((a) =>
         a.id === accountId
           ? { ...a, status: nextStatus, updatedAt: new Date(now).toISOString() }
           : a,
       );
-
-      if (target.status === 'active' && nextStatus === 'paused') {
-        const fallback = selectNextAccount(nextAccounts, accountId, prev.policy, now);
-        if (fallback) {
-          nextAccounts = promoteActiveAccount(nextAccounts, fallback.id, undefined, now);
-        }
-      }
 
       if (cloudUser) {
         for (const a of nextAccounts) {
@@ -663,20 +601,10 @@ function RelayAppContent() {
       }).catch(() => {});
     }
 
-    const now = Date.now();
     setWorkspace((prev) => {
       const filtered = prev.accounts
         .filter((a) => a.id !== accountId)
         .map((a, idx) => ({ ...a, priority: idx + 1 }));
-      if (filtered.length > 0 && !filtered.some((a) => a.status === 'active')) {
-        const next = selectNextAccount(filtered, null, prev.policy, now);
-        if (next) {
-          return {
-            ...prev,
-            accounts: promoteActiveAccount(filtered, next.id, undefined, now),
-          };
-        }
-      }
       return { ...prev, accounts: filtered };
     });
 
@@ -724,13 +652,11 @@ function RelayAppContent() {
     setIsStreaming(true);
     setStreamingText(continuationPrefix ?? '');
     setStreamingAccountLabel(chosenAccount.label);
-    setStreamingHandoffBanner(null);
 
     let fullReply = continuationPrefix ?? '';
-    let finalAccountId = chosenAccount.id;
-    let finalAccountLabel = chosenAccount.label;
-    let midStreamFromLabel: string | undefined = priorHandoffFromLabel;
-    let midStreamEvent: HandoffEvent | null = null;
+    const finalAccountId = chosenAccount.id;
+    const finalAccountLabel = chosenAccount.label;
+    const midStreamFromLabel: string | undefined = priorHandoffFromLabel;
     let pausedForConfirmation = false;
 
     try {
@@ -761,7 +687,6 @@ function RelayAppContent() {
             messagesRemaining: Math.max(0, acc.messageQuota - acc.messagesUsed),
           })),
           simulateMidStreamFailover: shouldTriggerMidStream,
-          confirmBeforeSwitch: workspace.policy.confirmBeforeSwitch,
           continuationPrefix,
           engineMode,
         }),
@@ -807,6 +732,8 @@ function RelayAppContent() {
             reason?: 'rate_limit' | 'overloaded' | 'quota';
             httpStatus?: number;
             retryAfterSec?: number;
+            resetAtIso?: string;
+            detailMessage?: string;
             suggestedAccountId?: string | null;
             suggestedAccountLabel?: string | null;
             partialContent?: string;
@@ -825,9 +752,13 @@ function RelayAppContent() {
             const retrySec = payload.retryAfterSec ?? 60;
             const cooldownUntil = Date.now() + retrySec * 1000;
             const partialText =
-              typeof payload.partialContent === 'string' && payload.partialContent.length > 0
+              workspace.policy.midStreamCheckpoint &&
+              typeof payload.partialContent === 'string' &&
+              payload.partialContent.length > 0
                 ? payload.partialContent
-                : fullReply;
+                : workspace.policy.midStreamCheckpoint
+                  ? fullReply
+                  : '';
 
             setWorkspace((prev) => ({
               ...prev,
@@ -851,6 +782,8 @@ function RelayAppContent() {
               reason: payload.reason ?? 'rate_limit',
               httpStatus: payload.httpStatus ?? 429,
               retryAfterSec: retrySec,
+              resetAtIso: payload.resetAtIso,
+              detailMessage: payload.detailMessage,
               suggestedAccountId: payload.suggestedAccountId ?? null,
               suggestedAccountLabel: payload.suggestedAccountLabel ?? null,
               partialContent: partialText,
@@ -861,40 +794,6 @@ function RelayAppContent() {
               historyForApi,
               nextSequence,
             });
-          } else if (eventType === 'handoff' && payload.toAccountId && payload.toAccountLabel) {
-            const fromLabel = payload.fromAccountLabel ?? chosenAccount.label;
-            const toLabel = payload.toAccountLabel;
-            midStreamFromLabel = fromLabel;
-            finalAccountId = payload.toAccountId;
-            finalAccountLabel = toLabel;
-
-            setStreamingAccountLabel(toLabel);
-            setStreamingHandoffBanner(
-              `${fromLabel} reached limit mid-response — continuing seamlessly on ${toLabel}…`,
-            );
-
-            midStreamEvent = {
-              id: makeId('evt'),
-              sessionId,
-              sessionTitle,
-              fromAccountLabel: fromLabel,
-              toAccountLabel: toLabel,
-              trigger: payload.trigger ?? 'rate_limit',
-              preservedTokens: payload.preservedTokens ?? estimateTokens(fullReply),
-              switchLatencyMs: payload.switchLatencyMs ?? 120,
-              createdAt: new Date().toISOString(),
-            };
-
-            const switchNow = Date.now();
-            setWorkspace((prev) => ({
-              ...prev,
-              accounts: promoteActiveAccount(
-                prev.accounts,
-                payload.toAccountId!,
-                chosenAccount.id,
-                switchNow,
-              ),
-            }));
           } else if (eventType === 'error') {
             setChatErrorNeedsAuth(Boolean(payload.requiresRealAuth));
             throw new Error(payload.message ?? 'Streaming error occurred.');
@@ -908,7 +807,6 @@ function RelayAppContent() {
     } finally {
       abortRef.current = null;
       setIsStreaming(false);
-      setStreamingHandoffBanner(null);
     }
 
     if (!pausedForConfirmation && fullReply.trim().length > 0) {
@@ -929,33 +827,21 @@ function RelayAppContent() {
         createdAt: doneIso,
       };
 
-      if (simulateMidStream && (midStreamEvent || priorHandoffFromLabel)) {
+      if (simulateMidStream && priorHandoffFromLabel) {
         setSimulateMidStream(false);
       }
 
       if (cloudUser) {
         void createCloudMessage(cloudUser.uid, assistantMsg);
-        if (midStreamEvent) {
-          void createCloudHandoff(cloudUser.uid, midStreamEvent);
-        }
       }
 
       setWorkspace((prev) => {
-        const updatedAccounts = prev.accounts.map((acc) => {
+        const finalAccounts = prev.accounts.map((acc) => {
           if (acc.id === finalAccountId) {
             return applyUsageToAccount(acc, 1, replyTokens, doneTime);
           }
           return acc;
         });
-
-        let finalAccounts = updatedAccounts;
-        const usedAcc = updatedAccounts.find((a) => a.id === finalAccountId);
-        if (usedAcc && usedAcc.status === 'exhausted' && prev.policy.autoSwitchOnExhaustion) {
-          const nextReady = selectNextAccount(updatedAccounts, usedAcc.id, prev.policy, doneTime);
-          if (nextReady) {
-            finalAccounts = promoteActiveAccount(updatedAccounts, nextReady.id, usedAcc.id, doneTime);
-          }
-        }
 
         const updatedSessionObj = prev.sessions.find((s) => s.id === sessionId);
         if (cloudUser && updatedSessionObj) {
@@ -964,7 +850,6 @@ function RelayAppContent() {
             {
               ...updatedSessionObj,
               activeAccountId: finalAccountId,
-              handoffCount: updatedSessionObj.handoffCount + (midStreamEvent ? 1 : 0),
               messageCount: updatedSessionObj.messageCount + 1,
               updatedAt: doneIso,
             },
@@ -978,7 +863,6 @@ function RelayAppContent() {
         return {
           ...prev,
           accounts: finalAccounts,
-          handoffs: midStreamEvent ? [midStreamEvent, ...prev.handoffs] : prev.handoffs,
           messagesBySession: {
             ...prev.messagesBySession,
             [sessionId]: [...(prev.messagesBySession[sessionId] ?? []), assistantMsg],
@@ -988,7 +872,6 @@ function RelayAppContent() {
               ? {
                   ...s,
                   activeAccountId: finalAccountId,
-                  handoffCount: s.handoffCount + (midStreamEvent ? 1 : 0),
                   messageCount: s.messageCount + 1,
                   updatedAt: doneIso,
                 }
@@ -1048,39 +931,13 @@ function RelayAppContent() {
     const chosenAccount = resolution.selectedAccount;
     if (!chosenAccount) {
       setChatError(
-        'All connected accounts are rate-limited or paused. Reset cooldowns or connect another Claude account.',
+        'Your active Claude account has reached its usage limit or is paused. Select another authenticated account or reset cooldowns to continue.',
       );
       setChatErrorNeedsAuth(false);
       return;
     }
 
-    let nextSeq = existingMsgs.length + 1;
-    const preSwitchMessages: ChatMessage[] = [];
-    let preSwitchHandoff: HandoffEvent | null = null;
-    let workingAccounts = workspace.accounts;
-
-    if (resolution.switchedFrom && resolution.switchedFrom.id !== chosenAccount.id) {
-      workingAccounts = promoteActiveAccount(
-        workingAccounts,
-        chosenAccount.id,
-        resolution.switchedFrom.id,
-        now,
-      );
-      const preserved = existingMsgs.reduce((s, m) => s + m.tokenCount, 0);
-      const { evt, dividerMsg } = recordHandoff(
-        sessionId,
-        updatedSessionTitle,
-        resolution.switchedFrom,
-        chosenAccount,
-        resolution.trigger ?? 'turn_quota',
-        preserved,
-        88,
-        nextSeq,
-      );
-      preSwitchMessages.push(dividerMsg);
-      preSwitchHandoff = evt;
-      nextSeq += 1;
-    }
+    const nextSeq = existingMsgs.length + 1;
 
     const userMsg: ChatMessage = {
       id: makeId('msg'),
@@ -1100,11 +957,9 @@ function RelayAppContent() {
 
     setWorkspace((prev) => ({
       ...prev,
-      accounts: workingAccounts,
-      handoffs: preSwitchHandoff ? [preSwitchHandoff, ...prev.handoffs] : prev.handoffs,
       messagesBySession: {
         ...prev.messagesBySession,
-        [sessionId]: [...(prev.messagesBySession[sessionId] ?? []), ...preSwitchMessages, userMsg],
+        [sessionId]: [...(prev.messagesBySession[sessionId] ?? []), userMsg],
       },
       sessions: prev.sessions.map((s) =>
         s.id === sessionId
@@ -1112,23 +967,19 @@ function RelayAppContent() {
               ...s,
               title: updatedSessionTitle,
               activeAccountId: chosenAccount.id,
-              handoffCount: s.handoffCount + (preSwitchHandoff ? 1 : 0),
-              messageCount: s.messageCount + preSwitchMessages.length + 1,
+              messageCount: s.messageCount + 1,
               updatedAt: nowIso,
             }
           : s,
       ),
     }));
 
-    const sortedStandbys = [...workingAccounts]
+    const sortedStandbys = [...workspace.accounts]
       .filter((a) => a.id !== chosenAccount.id && a.status === 'standby' && a.messagesUsed < a.messageQuota)
       .sort((a, b) => a.priority - b.priority);
 
-    const remainingMsgsOnChosen = Math.max(0, chosenAccount.messageQuota - chosenAccount.messagesUsed);
-    const shouldTriggerMidStream =
-      workspace.policy.midStreamCheckpoint &&
-      sortedStandbys.length > 0 &&
-      (simulateMidStream || remainingMsgsOnChosen <= 1);
+    const shouldTriggerLimitSimulation =
+      engineMode === 'simulator' && simulateMidStream;
 
     const historyForApi = [...existingMsgs, userMsg]
       .filter((m) => m.role === 'user' || m.role === 'assistant')
@@ -1141,7 +992,7 @@ function RelayAppContent() {
       standbysForTurn: sortedStandbys,
       historyForApi,
       nextSequence: nextSeq + 1,
-      shouldTriggerMidStream,
+      shouldTriggerMidStream: shouldTriggerLimitSimulation,
     });
   };
 
@@ -1304,7 +1155,6 @@ function RelayAppContent() {
               isStreaming={isStreaming}
               streamingText={streamingText}
               streamingAccountLabel={streamingAccountLabel}
-              streamingHandoffBanner={streamingHandoffBanner}
               pendingHandoff={pendingHandoff}
               chatError={chatError}
               chatErrorNeedsAuth={chatErrorNeedsAuth}
@@ -1324,6 +1174,7 @@ function RelayAppContent() {
               onSendMessage={handleSendMessage}
               onStopStreaming={handleStopStreaming}
               onConfirmSwitchAndContinue={handleConfirmSwitchAndContinue}
+              onManualSwitchAccount={handleSwitchAccountNow}
               onDismissPendingHandoff={handleDismissPendingHandoff}
               onOpenConnectModal={() => setConnectModalOpen(true)}
               onRefillAllAccounts={handleRefillAllAccounts}
@@ -1361,7 +1212,6 @@ function RelayAppContent() {
         isOpen={connectModalOpen}
         onClose={() => setConnectModalOpen(false)}
         onAddAccount={handleAddAccount}
-        existingEmails={workspace.accounts.map((a) => a.email)}
       />
     </div>
   );

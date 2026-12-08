@@ -6,7 +6,6 @@ import {
   Cloud,
   KeyRound,
   Plus,
-  RefreshCw,
   Square,
   Zap,
 } from 'lucide-react';
@@ -16,7 +15,7 @@ import type {
   ClaudeAccount,
   PendingHandoffPrompt,
 } from '../types/relay';
-import { formatQuotaSummary } from '../utils/rotation';
+import { formatQuotaSummary, formatTimeRemaining } from '../utils/rotation';
 
 interface ChatWorkspaceProps {
   session: ChatSession | undefined;
@@ -27,7 +26,6 @@ interface ChatWorkspaceProps {
   isStreaming: boolean;
   streamingText: string;
   streamingAccountLabel: string;
-  streamingHandoffBanner: string | null;
   pendingHandoff: PendingHandoffPrompt | null;
   chatError: string | null;
   chatErrorNeedsAuth: boolean;
@@ -39,6 +37,7 @@ interface ChatWorkspaceProps {
   onSendMessage: (prompt: string) => void;
   onStopStreaming: () => void;
   onConfirmSwitchAndContinue: (targetAccountId: string) => void;
+  onManualSwitchAccount: (targetAccountId: string) => void;
   onDismissPendingHandoff: () => void;
   onOpenConnectModal: () => void;
   onRefillAllAccounts: () => void;
@@ -131,7 +130,6 @@ export function ChatWorkspace({
   isStreaming,
   streamingText,
   streamingAccountLabel,
-  streamingHandoffBanner,
   pendingHandoff,
   chatError,
   chatErrorNeedsAuth,
@@ -143,6 +141,7 @@ export function ChatWorkspace({
   onSendMessage,
   onStopStreaming,
   onConfirmSwitchAndContinue,
+  onManualSwitchAccount,
   onDismissPendingHandoff,
   onOpenConnectModal,
   onRefillAllAccounts,
@@ -151,11 +150,12 @@ export function ChatWorkspace({
 }: ChatWorkspaceProps) {
   const [draft, setDraft] = useState('');
   const [selectedStandbyId, setSelectedStandbyId] = useState<string>('');
+  const [footerStandbyId, setFooterStandbyId] = useState<string>('');
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, streamingText, streamingHandoffBanner, pendingHandoff]);
+  }, [messages.length, streamingText, pendingHandoff]);
 
   useEffect(() => {
     if (pendingHandoff) {
@@ -164,6 +164,14 @@ export function ChatWorkspace({
       );
     }
   }, [pendingHandoff, standbyAccounts]);
+
+  useEffect(() => {
+    if (!activeAccount && standbyAccounts.length > 0) {
+      setFooterStandbyId((prev) =>
+        standbyAccounts.some((a) => a.id === prev) ? prev : standbyAccounts[0].id,
+      );
+    }
+  }, [activeAccount, standbyAccounts]);
 
   const submitPrompt = () => {
     const trimmed = draft.trim();
@@ -193,7 +201,7 @@ export function ChatWorkspace({
               Sign in with your Claude accounts
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Connect two or more real Claude accounts via Platform OAuth or server-configured Secrets. When an account hits a 429 rate limit or finishes its window, Relay pauses cleanly and lets you switch to the next account without losing context.
+              Connect your Claude accounts via OAuth. Relay preserves your conversation history and detects Claude usage limits clearly so you can manually switch accounts whenever needed.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
@@ -223,11 +231,10 @@ export function ChatWorkspace({
 
   const quotaInfo = activeAccount ? formatQuotaSummary(activeAccount) : null;
   const authText =
-    activeAccount?.authSource === 'oauth'
-      ? 'Claude OAuth'
-      : activeAccount?.authSource === 'server_secret'
-        ? 'Server Secret'
-        : 'Simulator Slot';
+    activeAccount?.authSource === 'oauth' ? 'Claude OAuth' : 'Simulator Slot';
+  const isActiveExhaustedOrPaused =
+    Boolean(activeAccount) &&
+    (activeAccount?.status === 'exhausted' || activeAccount?.status === 'paused');
 
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full bg-slate-50">
@@ -240,14 +247,14 @@ export function ChatWorkspace({
             {pendingHandoff ? (
               <>
                 <span className="text-amber-700 font-medium">
-                  Paused on {pendingHandoff.fromAccountLabel} (HTTP {pendingHandoff.httpStatus})
+                  Usage limit on {pendingHandoff.fromAccountLabel} (HTTP {pendingHandoff.httpStatus})
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">
-                  {standbyAccounts.length} standby ready
+                  {standbyAccounts.length} other account{standbyAccounts.length === 1 ? '' : 's'} ready
                 </span>
               </>
-            ) : activeAccount && quotaInfo ? (
+            ) : activeAccount && quotaInfo && !isActiveExhaustedOrPaused ? (
               <>
                 <span className="text-slate-700 font-medium">
                   Active: {activeAccount.label}
@@ -266,8 +273,10 @@ export function ChatWorkspace({
                 </span>
               </>
             ) : (
-              <span className="text-red-600 font-medium">
-                No active Claude account available in rotation pool
+              <span className="text-amber-700 font-medium">
+                {activeAccount
+                  ? `${activeAccount.label} is ${activeAccount.status === 'paused' ? 'paused' : `at usage limit (${formatTimeRemaining(activeAccount.cooldownResetAt)})`}`
+                  : 'Select an authenticated Claude account to continue'}
               </span>
             )}
           </div>
@@ -285,7 +294,7 @@ export function ChatWorkspace({
           >
             {engineMode === 'claude' ? 'Live Claude' : 'Simulator'}
           </button>
-          {engineMode === 'simulator' && standbyAccounts.length > 0 && (
+          {engineMode === 'simulator' && (
             <button
               type="button"
               onClick={onToggleSimulateMidStream}
@@ -297,7 +306,7 @@ export function ChatWorkspace({
               }`}
             >
               <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Test 429 Switch: {simulateMidStream ? 'On' : 'Off'}</span>
+              <span>Simulate Limit: {simulateMidStream ? 'On' : 'Off'}</span>
             </button>
           )}
         </div>
@@ -312,8 +321,8 @@ export function ChatWorkspace({
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
                 {engineMode === 'claude'
-                  ? `Prompts route directly to Anthropic using ${activeAccount?.label ?? 'your active account'}. If it returns a 429 rate limit, Relay pauses and asks before switching.`
-                  : `Simulator mode is active on ${activeAccount?.label ?? 'your slot'}. Toggle "Test 429 Switch" to preview pause-and-confirm failover without using API credits.`}
+                  ? `Prompts route directly through ${activeAccount?.label ?? 'your active account'}. If Claude returns a usage limit, Relay pauses cleanly so you can manually select another account with context preserved.`
+                  : `Simulator mode is active on ${activeAccount?.label ?? 'your slot'}. Toggle "Simulate Limit" to preview usage-limit detection and manual account switching.`}
               </p>
             </div>
           ) : (
@@ -358,7 +367,7 @@ export function ChatWorkspace({
                     <span>
                       {msg.handoffFromLabel ? (
                         <>
-                          Completed across{' '}
+                          Continued from{' '}
                           <strong className="font-medium text-slate-700">
                             {msg.handoffFromLabel}
                           </strong>{' '}
@@ -390,16 +399,6 @@ export function ChatWorkspace({
               aria-live="polite"
               className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
             >
-              {streamingHandoffBanner && (
-                <div
-                  data-testid="live-handoff-banner"
-                  className="px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-xs font-medium text-blue-800 flex items-center gap-2"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                  <span>{streamingHandoffBanner}</span>
-                </div>
-              )}
-
               {streamingText ? (
                 <FormattedMessageBody content={streamingText} />
               ) : (
@@ -433,7 +432,7 @@ export function ChatWorkspace({
 
               <div
                 role="region"
-                aria-label="Confirm account switch"
+                aria-label="Usage limit reached — choose account manually"
                 data-testid="confirm-switch-card"
                 className="p-4 sm:p-5 rounded-xl bg-amber-50 border border-amber-200 space-y-3"
               >
@@ -441,12 +440,16 @@ export function ChatWorkspace({
                   <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
                   <div className="space-y-1 flex-1">
                     <div className="text-sm font-semibold text-amber-950">
-                      {pendingHandoff.fromAccountLabel} hit a {pendingHandoff.httpStatus} rate limit
+                      {pendingHandoff.fromAccountLabel} reached a Claude usage limit (HTTP {pendingHandoff.httpStatus})
                     </div>
                     <p className="text-xs text-amber-900 leading-relaxed">
+                      {pendingHandoff.detailMessage
+                        ? `${pendingHandoff.detailMessage} `
+                        : ''}
+                      Retry window: ~{formatTimeRemaining(Date.now() + pendingHandoff.retryAfterSec * 1000)}.{' '}
                       {standbyAccounts.length > 0
-                        ? `Your partial output (${pendingHandoff.preservedTokens.toLocaleString()} context tokens) is preserved. Confirm switching to a standby account to continue seamlessly.`
-                        : 'No standby Claude accounts are ready in your pool. Connect another account or wait for the rate-limit cooldown.'}
+                        ? `Your conversation context (${pendingHandoff.preservedTokens.toLocaleString()} tokens) is preserved. Select another account below if you want to continue.`
+                        : 'No other ready accounts are in your pool. Connect another Claude account or wait for this account’s limit to reset.'}
                     </p>
                   </div>
                 </div>
@@ -455,7 +458,7 @@ export function ChatWorkspace({
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                     <div className="flex items-center gap-2">
                       <label htmlFor="confirm-target-select" className="text-xs font-medium text-amber-950">
-                        Continue on:
+                        Switch to:
                       </label>
                       <select
                         id="confirm-target-select"
@@ -465,7 +468,7 @@ export function ChatWorkspace({
                       >
                         {standbyAccounts.map((acc) => (
                           <option key={acc.id} value={acc.id}>
-                            {acc.label} ({acc.authSource === 'oauth' ? 'OAuth' : acc.authSource === 'server_secret' ? 'Secret' : 'Simulator'})
+                            {acc.label} ({acc.authSource === 'oauth' ? 'OAuth' : 'Simulator'})
                           </option>
                         ))}
                       </select>
@@ -476,7 +479,7 @@ export function ChatWorkspace({
                         onClick={onDismissPendingHandoff}
                         className="px-3 py-1.5 min-h-[36px] text-xs font-medium bg-white border border-amber-300 text-amber-950 rounded-lg hover:bg-amber-100"
                       >
-                        Wait / Dismiss
+                        Keep Partial &amp; Stay
                       </button>
                       <button
                         type="button"
@@ -549,12 +552,41 @@ export function ChatWorkspace({
 
       <div className="shrink-0 bg-white border-t border-slate-200 p-4 sm:px-6">
         <div className="max-w-3xl mx-auto">
-          {!activeAccount && !pendingHandoff ? (
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {(!activeAccount || isActiveExhaustedOrPaused) && !pendingHandoff ? (
+            <div
+              data-testid="manual-switch-footer"
+              className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
               <div className="text-sm text-amber-900">
-                All connected Claude accounts are paused or rate-limited right now.
+                {activeAccount
+                  ? `${activeAccount.label} reached its usage limit or is paused.`
+                  : 'All connected Claude accounts are paused or at usage limit.'}
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {standbyAccounts.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <select
+                      aria-label="Select authenticated account to switch to"
+                      value={footerStandbyId}
+                      onChange={(e) => setFooterStandbyId(e.target.value)}
+                      className="px-2.5 py-2 min-h-[40px] text-xs font-medium bg-white border border-amber-300 rounded-lg text-slate-900"
+                    >
+                      {standbyAccounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.label} ({acc.authSource === 'oauth' ? 'OAuth' : 'Simulator'})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => footerStandbyId && onManualSwitchAccount(footerStandbyId)}
+                      disabled={!footerStandbyId}
+                      className="px-3 py-2 min-h-[40px] text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      Switch Account
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={onRefillAllAccounts}
@@ -565,7 +597,7 @@ export function ChatWorkspace({
                 <button
                   type="button"
                   onClick={onOpenConnectModal}
-                  className="px-3 py-2 min-h-[40px] text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800"
+                  className="px-3 py-2 min-h-[40px] text-xs font-medium bg-white border border-slate-300 text-slate-800 rounded-lg hover:bg-slate-50"
                 >
                   Connect Account
                 </button>
@@ -586,7 +618,7 @@ export function ChatWorkspace({
                   onKeyDown={handleKeyDown}
                   placeholder={
                     pendingHandoff
-                      ? 'Confirm or dismiss the account switch prompt above before sending a new message…'
+                      ? 'Select another account or dismiss the usage-limit notice above before sending a new message…'
                       : `Message via ${activeAccount?.label ?? 'your account'} (Enter to send, Shift+Enter for new line)…`
                   }
                   className="w-full resize-none px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:opacity-60"

@@ -4,7 +4,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  KeyRound,
   RefreshCw,
   ShieldCheck,
   X,
@@ -15,20 +14,14 @@ import { PLAN_DEFAULTS, validateNewAccountInput } from '../utils/rotation';
 interface OAuthConfigStatus {
   oauthConfigured: boolean;
   callbackUrl: string;
-  hasServerSecrets: boolean;
+  vaultBackend?: 'vercel_kv' | 'encrypted_http_only_cookie';
   vaultPersisted: boolean;
-}
-
-interface ConfiguredSecretAccount {
-  email: string;
-  label: string;
 }
 
 interface ConnectAccountModalProps {
   isOpen: boolean;
   onClose: () => void;
   onAddAccount: (draft: AccountDraftInput) => void;
-  existingEmails: string[];
 }
 
 const PLAN_TIERS: PlanTier[] = ['Free', 'Pro', 'Max 5x', 'Max 20x', 'Team'];
@@ -38,11 +31,9 @@ export function ConnectAccountModal({
   isOpen,
   onClose,
   onAddAccount,
-  existingEmails,
 }: ConnectAccountModalProps) {
-  const [connectTab, setConnectTab] = useState<'oauth' | 'fallback'>('oauth');
+  const [connectTab, setConnectTab] = useState<'oauth' | 'simulator'>('oauth');
   const [oauthConfig, setOauthConfig] = useState<OAuthConfigStatus | null>(null);
-  const [configuredSecrets, setConfiguredSecrets] = useState<ConfiguredSecretAccount[]>([]);
   const [copiedCallback, setCopiedCallback] = useState(false);
 
   // OAuth form fields
@@ -53,7 +44,7 @@ export function ConnectAccountModal({
   const [oauthPending, setOauthPending] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
 
-  // Local / Simulator slot form fields
+  // Simulator slot form fields
   const [label, setLabel] = useState('');
   const [email, setEmail] = useState('');
   const [planTier, setPlanTier] = useState<PlanTier>('Pro');
@@ -77,13 +68,6 @@ export function ConnectAccountModal({
       .then((res) => res.json())
       .then((data: OAuthConfigStatus) => setOauthConfig(data))
       .catch(() => setOauthConfig(null));
-
-    fetch('/api/configured-accounts')
-      .then((res) => res.json())
-      .then((data: { accounts?: ConfiguredSecretAccount[] }) => {
-        setConfiguredSecrets(Array.isArray(data.accounts) ? data.accounts : []);
-      })
-      .catch(() => setConfiguredSecrets([]));
   }, [isOpen]);
 
   useEffect(() => {
@@ -98,12 +82,7 @@ export function ConnectAccountModal({
   useEffect(() => {
     if (!isOpen) return;
     const handleMessage = (event: MessageEvent) => {
-      const origin = event.origin;
-      if (
-        origin !== window.location.origin &&
-        !origin.endsWith('.run.app') &&
-        !origin.includes('localhost')
-      ) {
+      if (event.origin !== window.location.origin) {
         return;
       }
 
@@ -193,7 +172,6 @@ export function ConnectAccountModal({
       const data = (await res.json()) as {
         url?: string;
         error?: string;
-        setupRequired?: boolean;
       };
 
       if (!res.ok || !data.url) {
@@ -214,20 +192,6 @@ export function ConnectAccountModal({
     } catch {
       setOauthError('Network error while starting Claude OAuth flow.');
     }
-  };
-
-  const handleImportServerSecret = (item: ConfiguredSecretAccount) => {
-    const defaults = PLAN_DEFAULTS.Pro;
-    onAddAccount({
-      label: item.label,
-      email: item.email,
-      planTier: 'Pro',
-      modelPreference: 'Claude Sonnet 4.5',
-      messageQuota: defaults.messageQuota,
-      tokenQuota: defaults.tokenQuota,
-      authSource: 'server_secret',
-    });
-    setAddedNotice(`Connected server secret account "${item.label}".`);
   };
 
   const handlePlanChange = (tier: PlanTier) => {
@@ -289,8 +253,6 @@ export function ConnectAccountModal({
     submitSimulatorAccount(false);
   };
 
-  const existingSet = new Set(existingEmails.map((e) => e.toLowerCase()));
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
@@ -313,7 +275,7 @@ export function ConnectAccountModal({
               Connect Claude Account
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Authenticate real Claude accounts via Platform OAuth or server-configured Secrets.
+              Sign in with Claude OAuth or add a dry-run simulator slot for testing manual switching.
             </p>
           </div>
           <button
@@ -344,15 +306,15 @@ export function ConnectAccountModal({
             <button
               type="button"
               role="tab"
-              aria-selected={connectTab === 'fallback'}
-              onClick={() => setConnectTab('fallback')}
+              aria-selected={connectTab === 'simulator'}
+              onClick={() => setConnectTab('simulator')}
               className={`px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                connectTab === 'fallback'
+                connectTab === 'simulator'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Server Secrets &amp; Simulator
+              Continuity Simulator
             </button>
           </div>
         </div>
@@ -374,10 +336,10 @@ export function ConnectAccountModal({
                 <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 space-y-2.5 text-xs text-amber-950">
                   <div className="flex items-start gap-2 font-medium">
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>Anthropic Console OAuth App required for browser popup sign-in</span>
+                    <span>Claude OAuth App configuration required</span>
                   </div>
                   <p className="text-amber-900 leading-relaxed">
-                    Register a Claude Platform OAuth app in the Anthropic Console using the callback URL below, then add <code className="font-mono bg-amber-100 px-1 rounded">CLAUDE_OAUTH_CLIENT_ID</code> in Settings &rarr; Secrets. You can also connect immediately via <code className="font-mono bg-amber-100 px-1 rounded">ANTHROPIC_ACCOUNTS_JSON</code> in Secrets.
+                    Add <code className="font-mono bg-amber-100 px-1 rounded">CLAUDE_OAUTH_CLIENT_ID</code> and <code className="font-mono bg-amber-100 px-1 rounded">CLAUDE_OAUTH_CLIENT_SECRET</code> in your environment variables, and register the callback URL below as a redirect URI.
                   </p>
                   <div className="flex items-center gap-2 bg-white border border-amber-200 rounded-md px-2.5 py-1.5">
                     <code className="text-[11px] font-mono text-slate-800 truncate flex-1">
@@ -407,7 +369,7 @@ export function ConnectAccountModal({
                     setOauthLabel(e.target.value);
                     if (oauthError) setOauthError(null);
                   }}
-                  placeholder="Primary Engineering Org"
+                  placeholder="Personal Claude or Work Account"
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -421,7 +383,7 @@ export function ConnectAccountModal({
                   type="email"
                   value={oauthEmailHint}
                   onChange={(e) => setOauthEmailHint(e.target.value)}
-                  placeholder="team@company.com"
+                  placeholder="you@example.com"
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -429,7 +391,7 @@ export function ConnectAccountModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label htmlFor="oauth-plan-select" className="block text-sm font-medium text-slate-700 mb-1">
-                    Budget Tier
+                    Plan Tier
                   </label>
                   <select
                     id="oauth-plan-select"
@@ -474,7 +436,7 @@ export function ConnectAccountModal({
                 <div role="status" className="flex items-center justify-between gap-3 p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
                   <div className="flex items-center gap-2">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                    <span>Complete sign-in in the Anthropic authorization popup…</span>
+                    <span>Complete sign-in in the Claude authorization popup…</span>
                   </div>
                   <button
                     type="button"
@@ -489,7 +451,7 @@ export function ConnectAccountModal({
               <div className="flex items-start gap-2.5 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
-                  OAuth access and refresh tokens are encrypted with AES-256-GCM on the Relay server and never exposed in browser storage.
+                  OAuth state and tokens are encrypted with AES-256-GCM inside secure server-only <code className="font-mono">HttpOnly</code> storage and are never exposed to browser scripts.
                 </span>
               </div>
 
@@ -513,202 +475,165 @@ export function ConnectAccountModal({
               </div>
             </div>
           ) : (
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2 text-sm font-medium text-slate-900">
-                  <KeyRound className="w-4 h-4 text-blue-600" aria-hidden="true" />
-                  <span>Server-Configured Anthropic Secrets</span>
-                </div>
-                {configuredSecrets.length === 0 ? (
-                  <p className="text-xs text-slate-500 leading-relaxed">
-                    No server secrets detected yet. Set <code className="font-mono bg-slate-100 px-1 rounded">ANTHROPIC_ACCOUNTS_JSON</code> in Settings &rarr; Secrets to import real Anthropic API accounts automatically without entering keys in the browser.
-                  </p>
-                ) : (
-                  <ul className="space-y-2">
-                    {configuredSecrets.map((item) => {
-                      const alreadyAdded = existingSet.has(item.email.toLowerCase());
-                      return (
-                        <li
-                          key={item.email}
-                          className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-slate-900 truncate">{item.label}</div>
-                            <div className="text-xs text-slate-500 truncate">{item.email}</div>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={alreadyAdded}
-                            onClick={() => handleImportServerSecret(item)}
-                            className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-md hover:bg-slate-100 disabled:opacity-50 shrink-0"
-                          >
-                            {alreadyAdded ? 'Connected' : 'Add to Pool'}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-
-              <div className="border-t border-slate-200 pt-4">
+            <div className="space-y-4">
+              <div>
                 <h3 className="text-sm font-medium text-slate-900 mb-1">
                   Add Continuity Simulator Slot
                 </h3>
-                <p className="text-xs text-slate-500 mb-3">
-                  For offline dry-run testing of rate-limit confirmation and session continuity without calling Anthropic APIs.
+                <p className="text-xs text-slate-500">
+                  For offline dry-run testing of usage-limit detection, manual account switching, and conversation context preservation without external API calls.
                 </p>
-
-                <form onSubmit={handleSimulatorSubmit} noValidate className="space-y-3.5">
-                  <div>
-                    <label htmlFor="account-label-input" className="block text-sm font-medium text-slate-700 mb-1">
-                      Slot Label
-                    </label>
-                    <input
-                      id="account-label-input"
-                      type="text"
-                      value={label}
-                      onChange={(e) => {
-                        setLabel(e.target.value);
-                        if (errors.label) setErrors((prev) => ({ ...prev, label: '' }));
-                      }}
-                      placeholder="Primary Sandbox or Backup Slot"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                    {errors.label && (
-                      <p role="alert" className="mt-1 text-xs text-red-600">
-                        {errors.label}
-                      </p>
-                    )}
-                  </div>
-
-                  <div>
-                    <label htmlFor="account-email-input" className="block text-sm font-medium text-slate-700 mb-1">
-                      Account Email
-                    </label>
-                    <input
-                      id="account-email-input"
-                      type="email"
-                      value={email}
-                      onChange={(e) => {
-                        setEmail(e.target.value);
-                        if (errors.email) setErrors((prev) => ({ ...prev, email: '' }));
-                      }}
-                      placeholder="you@domain.com"
-                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                    />
-                    {errors.email && (
-                      <p role="alert" className="mt-1 text-xs text-red-600">
-                        {errors.email}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="account-plan-select" className="block text-sm font-medium text-slate-700 mb-1">
-                        Subscription Tier
-                      </label>
-                      <select
-                        id="account-plan-select"
-                        value={planTier}
-                        onChange={(e) => handlePlanChange(e.target.value as PlanTier)}
-                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      >
-                        {PLAN_TIERS.map((tier) => (
-                          <option key={tier} value={tier}>
-                            Claude {tier}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label htmlFor="account-model-select" className="block text-sm font-medium text-slate-700 mb-1">
-                        Preferred Model
-                      </label>
-                      <select
-                        id="account-model-select"
-                        value={modelPreference}
-                        onChange={(e) => setModelPreference(e.target.value)}
-                        className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      >
-                        {MODEL_OPTIONS.map((model) => (
-                          <option key={model} value={model}>
-                            {model}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="account-msg-quota" className="block text-sm font-medium text-slate-700 mb-1">
-                        5h Window Message Cap
-                      </label>
-                      <input
-                        id="account-msg-quota"
-                        type="number"
-                        min={1}
-                        max={10000}
-                        value={messageQuota}
-                        onChange={(e) => setMessageQuota(e.target.value)}
-                        className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                      {errors.messageQuota && (
-                        <p role="alert" className="mt-1 text-xs text-red-600">
-                          {errors.messageQuota}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <label htmlFor="account-tok-quota" className="block text-sm font-medium text-slate-700 mb-1">
-                        Window Token Budget
-                      </label>
-                      <input
-                        id="account-tok-quota"
-                        type="number"
-                        min={100}
-                        max={10000000}
-                        step={1000}
-                        value={tokenQuota}
-                        onChange={(e) => setTokenQuota(e.target.value)}
-                        className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                      {errors.tokenQuota && (
-                        <p role="alert" className="mt-1 text-xs text-red-600">
-                          {errors.tokenQuota}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="px-3.5 py-2 min-h-[40px] text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => submitSimulatorAccount(true)}
-                      className="px-3.5 py-2 min-h-[40px] text-sm font-medium text-slate-900 bg-slate-100 rounded-lg hover:bg-slate-200"
-                    >
-                      Save &amp; Add Another
-                    </button>
-                    <button
-                      type="submit"
-                      className="px-4 py-2 min-h-[40px] text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800"
-                    >
-                      Add Simulator Slot
-                    </button>
-                  </div>
-                </form>
               </div>
+
+              <form onSubmit={handleSimulatorSubmit} noValidate className="space-y-3.5">
+                <div>
+                  <label htmlFor="account-label-input" className="block text-sm font-medium text-slate-700 mb-1">
+                    Slot Label
+                  </label>
+                  <input
+                    id="account-label-input"
+                    type="text"
+                    value={label}
+                    onChange={(e) => {
+                      setLabel(e.target.value);
+                      if (errors.label) setErrors((prev) => ({ ...prev, label: '' }));
+                    }}
+                    placeholder="Primary Sandbox or Backup Slot"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  {errors.label && (
+                    <p role="alert" className="mt-1 text-xs text-red-600">
+                      {errors.label}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="account-email-input" className="block text-sm font-medium text-slate-700 mb-1">
+                    Account Email
+                  </label>
+                  <input
+                    id="account-email-input"
+                    type="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (errors.email) setErrors((prev) => ({ ...prev, email: '' }));
+                    }}
+                    placeholder="you@domain.com"
+                    className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  {errors.email && (
+                    <p role="alert" className="mt-1 text-xs text-red-600">
+                      {errors.email}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="account-plan-select" className="block text-sm font-medium text-slate-700 mb-1">
+                      Subscription Tier
+                    </label>
+                    <select
+                      id="account-plan-select"
+                      value={planTier}
+                      onChange={(e) => handlePlanChange(e.target.value as PlanTier)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      {PLAN_TIERS.map((tier) => (
+                        <option key={tier} value={tier}>
+                          Claude {tier}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="account-model-select" className="block text-sm font-medium text-slate-700 mb-1">
+                      Preferred Model
+                    </label>
+                    <select
+                      id="account-model-select"
+                      value={modelPreference}
+                      onChange={(e) => setModelPreference(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      {MODEL_OPTIONS.map((model) => (
+                        <option key={model} value={model}>
+                          {model}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="account-msg-quota" className="block text-sm font-medium text-slate-700 mb-1">
+                      5h Window Message Cap
+                    </label>
+                    <input
+                      id="account-msg-quota"
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={messageQuota}
+                      onChange={(e) => setMessageQuota(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    {errors.messageQuota && (
+                      <p role="alert" className="mt-1 text-xs text-red-600">
+                        {errors.messageQuota}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="account-tok-quota" className="block text-sm font-medium text-slate-700 mb-1">
+                      Window Token Budget
+                    </label>
+                    <input
+                      id="account-tok-quota"
+                      type="number"
+                      min={100}
+                      max={10000000}
+                      step={1000}
+                      value={tokenQuota}
+                      onChange={(e) => setTokenQuota(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    {errors.tokenQuota && (
+                      <p role="alert" className="mt-1 text-xs text-red-600">
+                        {errors.tokenQuota}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-3.5 py-2 min-h-[40px] text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => submitSimulatorAccount(true)}
+                    className="px-3.5 py-2 min-h-[40px] text-sm font-medium text-slate-900 bg-slate-100 rounded-lg hover:bg-slate-200"
+                  >
+                    Save &amp; Add Another
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 min-h-[40px] text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800"
+                  >
+                    Add Simulator Slot
+                  </button>
+                </div>
+              </form>
             </div>
           )}
         </div>

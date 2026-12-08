@@ -1,7 +1,7 @@
 export type PlanTier = 'Free' | 'Pro' | 'Max 5x' | 'Max 20x' | 'Team';
 export type AccountStatus = 'active' | 'standby' | 'exhausted' | 'paused';
 export type HandoffTrigger = 'mid_stream_quota' | 'turn_quota' | 'manual_switch' | 'rate_limit';
-export type AuthSource = 'oauth' | 'server_secret' | 'simulator';
+export type AuthSource = 'oauth' | 'simulator' | 'server_secret';
 
 export interface ClaudeAccount {
   id: string;
@@ -88,6 +88,8 @@ export interface PendingHandoffPrompt {
   reason: 'rate_limit' | 'overloaded' | 'quota';
   httpStatus: number;
   retryAfterSec: number;
+  resetAtIso?: string;
+  detailMessage?: string;
   suggestedAccountId: string | null;
   suggestedAccountLabel: string | null;
   partialContent: string;
